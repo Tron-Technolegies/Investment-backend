@@ -22,6 +22,7 @@ urlpatterns = [
     path("admin/business-verification/",views.AdminBusinessVerificationQueueView.as_view(),name="admin-business-verification"), 
     path("admin/business-verification/<int:business_id>/",views.AdminBusinessVerificationActionView.as_view(),name="admin-business-verification-action"),
     path("my-funding-status/",views.BusinessFundingStatusView.as_view(),name="business-funding-status"),
+    path("documents/<int:document_id>/download/",views.ProjectDocumentDownloadView.as_view(),name="project-document-download"),
 
 
 ]

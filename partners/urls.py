@@ -16,6 +16,7 @@ urlpatterns = [
     path("my-profile/",views.ConsultingPartnerProfileView.as_view(),name="consulting-partner-profile"),
     path("my-kyc-documents/",views.ConsultingPartnerKYCDocumentView.as_view(),name="consulting-partner-kyc-documents"),
     path("admin/kyc-documents/<int:document_id>/review/",views.AdminPartnerKYCDocumentReviewView.as_view(),name="admin-partner-kyc-document-review"),
+    path("kyc-documents/<int:document_id>/download/",views.PartnerKYCDocumentDownloadView.as_view(),name="partner-kyc-document-download"),
 
 
 

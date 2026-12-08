@@ -26,3 +26,16 @@ media/
 .idea/
 .DS_Store
 Thumbs.db
+
+
+# Uploaded documents
+media/
+private_media/
+project_documents/
+partner_kyc/
+business_documents/
+business_nda/
+funding_agreements/
+
+# Database backups
+*.dump

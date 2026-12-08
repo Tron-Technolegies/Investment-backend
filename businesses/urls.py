@@ -29,5 +29,7 @@ urlpatterns = [
     path("funding-agreements/<int:agreement_id>/investor-sign/",views.InvestorAgreementSignView.as_view(),name="investor-agreement-sign"),
     path("funding-agreements/<int:agreement_id>/business-sign/",views.BusinessAgreementSignView.as_view(),name="business-agreement-sign"),
     path("funding-agreements/<int:agreement_id>/review/", views.AdminFundingAgreementReviewView.as_view(),name="admin-funding-agreement-review"),
+    path("documents/<int:document_id>/download/",views.BusinessDocumentDownloadView.as_view(),name="business-document-download"),
+    path("<int:business_id>/nda/download/<str:document_type>/",views.BusinessNDADownloadView.as_view(),name="business-nda-download"),
 
 ]

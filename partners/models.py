@@ -2,7 +2,7 @@ from django.db import models
 
 from django.db import models
 from accounts.models import CustomUser
-
+from businesses.private_storage import cloudinary_document_storage
 
 class PartnerProfile(models.Model):
 
@@ -72,6 +72,7 @@ class PartnerKYCDocument(models.Model):
 
     file = models.FileField(
         upload_to="partner_kyc/%Y/%m/",
+        storage=cloudinary_document_storage
     )
 
     status = models.CharField(

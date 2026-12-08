@@ -13,7 +13,8 @@ from projects.models import Project, ProjectDocument,ProjectStageHistory
 from projects.serializers import AdminProjectListSerializer,ProjectDocumentSerializer
 
 from accounts.models import CustomUser
-
+from django.shortcuts import get_object_or_404
+from BusinessFinancing.document_downloads import download_document
 from .models import PartnerProfile,PartnerKYCDocument
 from .serializers import (
     PartnerListSerializer,
@@ -975,3 +976,33 @@ class PartnerUpdateView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+class PartnerKYCDocumentDownloadView(APIView):
+    
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, document_id):
+
+        document = get_object_or_404(
+            PartnerKYCDocument.objects.select_related("partner"),
+            pk=document_id,
+        )
+
+        user = request.user
+
+        is_admin = user.is_staff or user.is_superuser
+
+        is_owner = (
+            user.user_type == "consulting_partner"
+            and document.partner.user_id == user.id
+        )
+
+        if not is_admin and not is_owner:
+            return Response(
+                {
+                    "detail": "You do not have permission to download this KYC document."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        return download_document(document.file)

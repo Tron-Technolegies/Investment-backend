@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from accounts.models import CustomUser
 from .models import PartnerProfile,PartnerKYCDocument
-
+from django.urls import reverse
 
 class PartnerListSerializer(serializers.ModelSerializer):
     email = serializers.EmailField(
@@ -281,6 +281,8 @@ class PartnerKYCDocumentSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    file = serializers.FileField(use_url=False)
+
     file_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -305,12 +307,24 @@ class PartnerKYCDocumentSerializer(serializers.ModelSerializer):
         ]
 
     def get_file_url(self, obj):
-        request = self.context.get("request")
-
         if not obj.file:
             return None
 
-        if request:
-            return request.build_absolute_uri(obj.file.url)
+        url = reverse(
+            "partner-kyc-document-download",
+            kwargs={"document_id": obj.id}
+        )
 
-        return obj.file.url
+        request = self.context.get("request")
+
+        if request:
+            return request.build_absolute_uri(url)
+
+        return url
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+
+        data["file"] = data["file_url"]
+
+        return data

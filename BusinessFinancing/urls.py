@@ -28,7 +28,4 @@ urlpatterns = [
     path('projects/',include('projects.urls')),
     path("business_screenings/", include("business_screenings.urls")),
 ]
-urlpatterns += static(
-    settings.MEDIA_URL,
-    document_root=settings.MEDIA_ROOT
-)
+

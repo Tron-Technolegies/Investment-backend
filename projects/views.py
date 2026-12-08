@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated,IsAdminUser
-
+from BusinessFinancing.document_downloads import download_document
 
 from .models import Project,ProjectStageHistory,PartnerProfile,ProjectDocument,DocumentRequirement
 from .serializers import ProjectCreateSerializer,ProjectListSerializer,AdminProjectListSerializer,ProjectDetailSerializer,ProjectStageUpdateSerializer,ProjectStageHistorySerializer,ProjectDocumentSerializer,DocumentRequirementSerializer, BusinessFundingStatusSerializer
@@ -302,11 +302,9 @@ class ProjectStageUpdateView(APIView):
         project.stage = new_stage
 
         # Record when Admin makes the final decision.
-        if (
-            old_stage == "final_admin_review"
-            and new_stage in ["approved", "rejected"]
-        ):
-            project.admin_final_reviewed_at = timezone.now()
+        if new_stage in ["approved", "rejected"]:
+            if not project.admin_final_reviewed_at:
+                project.admin_final_reviewed_at = timezone.now()
 
         project.save(
             update_fields=[
@@ -1555,3 +1553,32 @@ class BusinessFundingStatusView(APIView):
             },
             status=status.HTTP_200_OK
         )
+    
+
+class ProjectDocumentDownloadView(APIView):
+    
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, document_id):
+
+        document = get_object_or_404(
+            ProjectDocument.objects.select_related(
+                "project",
+                "project__business",
+                "project__assigned_partner",
+            ),
+            pk=document_id,
+        )
+
+        if not can_view_project_documents(
+            request.user,
+            document.project,
+        ):
+            return Response(
+                {
+                    "detail": "You do not have permission to download this document."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        return download_document(document.file)

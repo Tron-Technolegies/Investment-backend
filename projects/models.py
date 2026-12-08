@@ -2,7 +2,7 @@ from django.db import models
 from accounts.models import CustomUser
 from businesses.models import BusinessProfile
 from partners.models import PartnerProfile
-
+from businesses.private_storage import cloudinary_document_storage
 
 class Project(models.Model):
 
@@ -77,6 +77,7 @@ class ProjectDocument(models.Model):
 
     file = models.FileField(
         upload_to="project_documents/%Y/%m/",
+        storage=cloudinary_document_storage,
         blank=True,
         null=True,
     )

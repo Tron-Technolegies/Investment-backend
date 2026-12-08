@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from businesses.models import BusinessProfile,ProjectFundingInterest
 from .models import Project,ProjectStageHistory, ProjectDocument,DocumentRequirement
-
+from django.urls import reverse
 
 class ProjectCreateSerializer(serializers.Serializer):
     project_name = serializers.CharField(max_length=255)
@@ -152,6 +152,12 @@ class ProjectDocumentSerializer(serializers.ModelSerializer):
         source="reviewed_by.email",
         read_only=True,
     )
+
+    file = serializers.FileField(
+        use_url=False,
+        required=False,
+        allow_null=True
+    )
     file_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -188,15 +194,27 @@ class ProjectDocumentSerializer(serializers.ModelSerializer):
         ]
 
     def get_file_url(self, obj):
+        if not obj.file:
+            return None
+
+        url = reverse(
+            "project-document-download",
+            kwargs={"document_id": obj.id}
+        )
+
         request = self.context.get("request")
 
-        if obj.file and request:
-            return request.build_absolute_uri(obj.file.url)
+        if request:
+            return request.build_absolute_uri(url)
 
-        if obj.file:
-            return obj.file.url
+        return url
 
-        return None
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+
+        data["file"] = data["file_url"]
+
+        return data
 
 
 class DocumentRequirementSerializer(serializers.ModelSerializer):

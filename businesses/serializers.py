@@ -6,7 +6,7 @@ from accounts.models import CustomUser
 from .models import ProjectFundingInterest,FundingAgreement
 from .models import FundingOffer
 from django.utils import timezone
-
+from django.urls import reverse
 
 
 class BusinessListSerializer(serializers.ModelSerializer):
@@ -246,11 +246,16 @@ class BusinessUpdateSerializer(serializers.Serializer):
 
 
 class BusinessDocumentSerializer(serializers.ModelSerializer):
+    
+    file = serializers.FileField(use_url=False)
+
     file_url = serializers.SerializerMethodField()
+
     uploaded_by_email = serializers.EmailField(
         source="uploaded_by.email",
         read_only=True,
     )
+
     reviewed_by_email = serializers.EmailField(
         source="reviewed_by.email",
         read_only=True,
@@ -258,6 +263,7 @@ class BusinessDocumentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = BusinessDocument
+
         fields = [
             "id",
             "business",
@@ -276,6 +282,7 @@ class BusinessDocumentSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
         read_only_fields = [
             "business",
             "status",
@@ -289,15 +296,29 @@ class BusinessDocumentSerializer(serializers.ModelSerializer):
         ]
 
     def get_file_url(self, obj):
+
+        if not obj.file:
+            return None
+
+        url = reverse(
+            "business-document-download",
+            kwargs={"document_id": obj.id},
+        )
+
         request = self.context.get("request")
 
-        if obj.file and request:
-            return request.build_absolute_uri(obj.file.url)
+        if request:
+            return request.build_absolute_uri(url)
 
-        if obj.file:
-            return obj.file.url
+        return url
 
-        return None
+    def to_representation(self, instance):
+
+        data = super().to_representation(instance)
+
+        data["file"] = data["file_url"]
+
+        return data
 
 
 
@@ -381,11 +402,15 @@ from rest_framework import serializers
 # 1. Display NDA details
 
 class BusinessNDASerializer(serializers.ModelSerializer):
-
+    
     business_name = serializers.CharField(
         source="business.business_trade_name",
-        read_only=True
+        read_only=True,
     )
+
+    nda_document = serializers.SerializerMethodField()
+
+    signed_document = serializers.SerializerMethodField()
 
     class Meta:
         model = BusinessNDA
@@ -408,6 +433,46 @@ class BusinessNDASerializer(serializers.ModelSerializer):
         ]
 
         read_only_fields = fields
+
+    def get_nda_document(self, obj):
+
+        if not obj.nda_document:
+            return None
+
+        url = reverse(
+            "business-nda-download",
+            kwargs={
+                "business_id": obj.business_id,
+                "document_type": "original",
+            },
+        )
+
+        request = self.context.get("request")
+
+        if request:
+            return request.build_absolute_uri(url)
+
+        return url
+
+    def get_signed_document(self, obj):
+
+        if not obj.signed_document:
+            return None
+
+        url = reverse(
+            "business-nda-download",
+            kwargs={
+                "business_id": obj.business_id,
+                "document_type": "signed",
+            },
+        )
+
+        request = self.context.get("request")
+
+        if request:
+            return request.build_absolute_uri(url)
+
+        return url
 
 
 # 2. Admin uploads NDA document

@@ -6,8 +6,8 @@ from decimal import Decimal
 import uuid
 from django.conf import settings
 from django.core.validators import FileExtensionValidator
-from .private_storage import private_agreement_storage
-
+from .private_storage import cloudinary_agreement_storage
+from .private_storage import cloudinary_document_storage
 # Create your models here.
 class BusinessProfile(models.Model):
 
@@ -166,6 +166,7 @@ class BusinessDocument(models.Model):
 
     file = models.FileField(
         upload_to="business_documents/%Y/%m/",
+        storage=cloudinary_document_storage,
     )
 
     status = models.CharField(
@@ -296,15 +297,17 @@ class BusinessNDA(models.Model):
     # NDA document provided by admin
     nda_document = models.FileField(
         upload_to="business_nda/documents/",
+        storage=cloudinary_document_storage,
         null=True,
-        blank=True
+        blank=True,
     )
 
     # Signed NDA uploaded by business
     signed_document = models.FileField(
         upload_to="business_nda/signed/",
+        storage=cloudinary_document_storage,
         null=True,
-        blank=True
+        blank=True,
     )
 
     sent_at = models.DateTimeField(
@@ -509,13 +512,13 @@ class FundingAgreement(models.Model):
 
     agreement_document = models.FileField(
         upload_to="funding_agreements/original/",
-        storage=private_agreement_storage,
+        storage=cloudinary_agreement_storage,
         validators=[FileExtensionValidator(["pdf"])],
     )
 
     investor_signed_document = models.FileField(
         upload_to="funding_agreements/investor_signed/",
-        storage=private_agreement_storage,
+        storage=cloudinary_agreement_storage,
         validators=[FileExtensionValidator(["pdf"])],
         null=True,
         blank=True,
@@ -523,7 +526,7 @@ class FundingAgreement(models.Model):
 
     business_signed_document = models.FileField(
         upload_to="funding_agreements/business_signed/",
-        storage=private_agreement_storage,
+        storage=cloudinary_agreement_storage,
         validators=[FileExtensionValidator(["pdf"])],
         null=True,
         blank=True,

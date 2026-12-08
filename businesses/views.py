@@ -19,6 +19,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from projects.models import Project, ProjectDocument, DocumentRequirement
 from businesses.models import BusinessProfile, ProjectFundingInterest
+from BusinessFinancing.document_downloads import download_document
 from rest_framework import status
 from rest_framework.decorators import (
     api_view,
@@ -1854,6 +1855,13 @@ class FundingAgreementDownloadView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        except OSError:
+            return Response(
+                {"detail": "Document storage is temporarily unavailable."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+
         response = FileResponse(
             file,
             as_attachment=True,
@@ -2153,3 +2161,67 @@ class AdminFundingAgreementReviewView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class BusinessDocumentDownloadView(APIView):
+    
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, document_id):
+
+        document = get_object_or_404(
+            BusinessDocument.objects.select_related("business"),
+            pk=document_id,
+        )
+
+        user = request.user
+
+        is_admin = user.is_staff or user.is_superuser
+        is_owner = document.business.user_id == user.id
+
+        if not is_admin and not is_owner:
+            return Response(
+                {
+                    "detail": "You do not have permission to download this document."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        return download_document(document.file)
+
+
+class BusinessNDADownloadView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, business_id, document_type):
+
+        business = get_object_or_404(
+            BusinessProfile,
+            pk=business_id,
+        )
+
+        user = request.user
+
+        is_admin = user.is_staff or user.is_superuser
+        is_owner = business.user_id == user.id
+
+        if not is_admin and not is_owner:
+            return Response(
+                {"detail": "Permission denied."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        nda = get_object_or_404(
+            BusinessNDA,
+            business=business,
+        )
+
+        documents = {
+            "original": nda.nda_document,
+            "signed": nda.signed_document,
+        }
+
+        document = documents.get(document_type)
+
+        return download_document(document)
