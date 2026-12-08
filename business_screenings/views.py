@@ -26,6 +26,10 @@ from .serializers import (
     ScreeningReviewSerializer,
     validate_complete,
 )
+from notifications.services import (
+    create_notification,
+    notify_admins
+)
 
 
 class ScreeningAnonymousThrottle(AnonRateThrottle):
@@ -216,6 +220,20 @@ class ScreeningRegisterView(APIView):
             )
 
             screening.save()
+            notify_admins(
+            title="New Business Screening",
+            message=(
+                f"A new business screening "
+                f"({screening.reference}) has been "
+                f"submitted for review."
+            ),
+            notification_type="screening_submitted",
+            data={
+                "screening_id": str(screening.id),
+                "reference": screening.reference,
+                "status": screening.status
+            }
+        )
 
         refresh = RefreshToken.for_user(user)
 
@@ -408,6 +426,45 @@ class AdminScreeningDetailView(APIView):
                 ]
             )
 
+            notification_messages = {
+                "approved": (
+                    "Screening Approved",
+                    "Your business screening has been approved."
+                ),
+
+                "rejected": (
+                    "Screening Rejected",
+                    "Your business screening has been rejected. "
+                    "Please check the review details."
+                ),
+
+                "changes_requested": (
+                    "Screening Changes Required",
+                    "The admin has requested corrections "
+                    "to your business screening."
+                ),
+            }
+
+            notification = notification_messages.get(
+                screening.status
+            )
+
+            if notification:
+
+                title, message = notification
+
+                create_notification(
+                    recipient=screening.user,
+                    title=title,
+                    message=message,
+                    notification_type=f"screening_{screening.status}",
+                    data={
+                        "screening_id": str(screening.id),
+                        "reference": screening.reference,
+                        "status": screening.status
+                    }
+                )
+
         return Response({
             "reference": screening.reference,
             "status": screening.status,
@@ -549,6 +606,22 @@ class BusinessScreeningResubmitView(APIView):
                     "reviewed_at",
                     "updated_at",
                 ]
+            )
+
+
+            notify_admins(
+                title="Business Screening Resubmitted",
+                message=(
+                    f"Business screening {screening.reference} "
+                    f"has been corrected and resubmitted "
+                    f"for review."
+                ),
+                notification_type="screening_resubmitted",
+                data={
+                    "screening_id": str(screening.id),
+                    "reference": screening.reference,
+                    "status": screening.status
+                }
             )
 
         return Response(

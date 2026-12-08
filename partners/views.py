@@ -24,6 +24,10 @@ from .serializers import (
     ConsultingPartnerProfileSerializer,
     PartnerKYCDocumentSerializer
 )
+from notifications.services import (
+    create_notification,
+    notify_admins
+)
 
 
 class PartnerListView(APIView):
@@ -514,6 +518,39 @@ class ConsultingPartnerSubmitVerificationView(APIView):
                 internal_note=note,
             )
 
+        notify_admins(
+            title="Consultant Verification Submitted",
+            message=(
+                f"{partner.organization_name} has submitted "
+                f"verification for project "
+                f"'{project.project_name}'. "
+                f"Final admin review is required."
+            ),
+            notification_type="consultant_verification_submitted",
+            data={
+                "project_id": project.id,
+                "partner_id": partner.id,
+                "reference_no": project.reference_no,
+                "result": project.partner_review_result
+            }
+        )
+
+        create_notification(
+            recipient=project.business.user,
+            title="Project Verification Submitted",
+            message=(
+                f"Your project '{project.project_name}' "
+                f"has completed the consultant review stage "
+                f"and is awaiting final admin review."
+            ),
+            notification_type="project_final_review_pending",
+            data={
+                "project_id": project.id,
+                "reference_no": project.reference_no,
+                "stage": project.stage
+            }
+        )
+
         return Response(
             {
                 "success": True,
@@ -732,7 +769,7 @@ class ConsultingPartnerKYCDocumentView(APIView):
             status=status.HTTP_200_OK,
         )
 
-
+    @transaction.atomic
     def post(self, request):
         partner = self.get_partner(request)
 
@@ -840,6 +877,26 @@ class ConsultingPartnerKYCDocumentView(APIView):
             },
         )
 
+        notify_admins(
+            title=(
+                "New Consultant KYC Document"
+                if created
+                else "Consultant KYC Document Updated"
+            ),
+            message=(
+                f"{partner.organization_name} has submitted "
+                f"a {document.get_document_type_display()} "
+                f"document for review."
+            ),
+            notification_type="partner_kyc_uploaded",
+            data={
+                "partner_id": partner.id,
+                "document_id": document.id,
+                "document_type": document.document_type,
+                "status": document.status
+            }
+        )
+
         serializer = PartnerKYCDocumentSerializer(
             document,
             context={"request": request},
@@ -867,9 +924,11 @@ class ConsultingPartnerKYCDocumentView(APIView):
 class AdminPartnerKYCDocumentReviewView(APIView):
     permission_classes = [IsAdminUser]
 
+
+    @transaction.atomic
     def patch(self, request, document_id):
         try:
-            document = PartnerKYCDocument.objects.get(
+            document = PartnerKYCDocument.objects.select_for_update().get(
                 pk=document_id
             )
         except PartnerKYCDocument.DoesNotExist:
@@ -918,9 +977,56 @@ class AdminPartnerKYCDocumentReviewView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+
+        old_status = document.status
+        old_note = document.admin_note
         document.status = new_status
         document.admin_note = admin_note
         document.save(update_fields=["status", "admin_note", "updated_at"])
+
+        if old_status != new_status or old_note != admin_note:
+    
+            messages = {
+                "under_review": (
+                    "KYC Document Under Review",
+                    "Your KYC document is under review."
+                ),
+
+                "verified": (
+                    "KYC Document Verified",
+                    "Your KYC document has been successfully verified."
+                ),
+
+                "rejected": (
+                    "KYC Document Rejected",
+                    "Your KYC document has been rejected. "
+                    "Please check the admin feedback."
+                ),
+
+                "requires_update": (
+                    "KYC Document Update Required",
+                    "Please update your KYC document "
+                    "according to the admin feedback."
+                ),
+            }
+
+            title, message = messages[new_status]
+
+            create_notification(
+                recipient=document.partner.user,
+                title=title,
+                message=(
+                    f"{document.get_document_type_display()}: "
+                    f"{message}"
+                ),
+                notification_type=f"partner_kyc_{new_status}",
+                data={
+                    "partner_id": document.partner_id,
+                    "document_id": document.id,
+                    "document_type": document.document_type,
+                    "status": new_status
+                }
+            )
 
         serializer = PartnerKYCDocumentSerializer(
             document,

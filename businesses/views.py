@@ -20,6 +20,7 @@ from django.utils import timezone
 from projects.models import Project, ProjectDocument, DocumentRequirement
 from businesses.models import BusinessProfile, ProjectFundingInterest
 from BusinessFinancing.document_downloads import download_document
+from notifications.services import notify_business_verification
 from rest_framework import status
 from rest_framework.decorators import (
     api_view,
@@ -45,6 +46,10 @@ from rest_framework.permissions import IsAuthenticated,IsAdminUser
 from .models import FundingOffer, FundingAgreement
 from .serializers import FundingAgreementSerializer
 from django.http import FileResponse
+from notifications.services import (
+    create_notification,
+    notify_admins
+)
 
 class BusinessListView(ListAPIView):
     queryset = (BusinessProfile.objects.select_related("user").all().order_by("-user__created_at"))
@@ -336,7 +341,8 @@ class BusinessDocumentListCreateView(APIView):
         )
 
         return Response(serializer.data)
-
+    
+    @transaction.atomic
     def post(self, request, business_id):
         business = get_object_or_404(
             BusinessProfile,
@@ -355,10 +361,23 @@ class BusinessDocumentListCreateView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(
+            document = serializer.save(
                 business=business,
                 uploaded_by=request.user,
                 status="uploaded",
+            )
+
+            notify_admins(
+                title="New Business Document",
+                message=(
+                    f"{business.business_trade_name} has uploaded "
+                    f"{document.document_name} for review."
+                ),
+                notification_type="business_document_uploaded",
+                data={
+                    "business_id": business.id,
+                    "document_id": document.id
+                }
             )
 
             return Response(
@@ -374,7 +393,7 @@ class BusinessDocumentListCreateView(APIView):
 
 class BusinessDocumentReviewView(APIView):
     permission_classes = [IsAuthenticated]
-
+    @transaction.atomic
     def patch(self, request, document_id):
         if not (
             request.user.is_staff
@@ -386,7 +405,7 @@ class BusinessDocumentReviewView(APIView):
             )
 
         document = get_object_or_404(
-            BusinessDocument,
+            BusinessDocument.objects.select_for_update(),
             pk=document_id,
         )
 
@@ -415,6 +434,9 @@ class BusinessDocumentReviewView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+
+        old_status = document.status
+        old_note = document.admin_note
         document.status = new_status
         document.admin_note = admin_note
         document.reviewed_by = request.user
@@ -429,6 +451,34 @@ class BusinessDocumentReviewView(APIView):
                 "updated_at",
             ]
         )
+
+        if old_status != new_status or old_note != admin_note:
+    
+            messages = {
+                "under_review": "Your document is under review.",
+                "approved": "Your document has been approved.",
+                "requires_change": (
+                    "Your document requires corrections. "
+                    "Please check the admin feedback."
+                ),
+            }
+
+            create_notification(
+                recipient=document.business.user,
+                title=(
+                    f"Document {new_status.replace('_', ' ').title()}"
+                ),
+                message=(
+                    f"{document.document_name}: "
+                    f"{messages[new_status]}"
+                ),
+                notification_type=f"business_document_{new_status}",
+                data={
+                    "business_id": document.business_id,
+                    "document_id": document.id,
+                    "status": new_status
+                }
+            )
 
         serializer = BusinessDocumentSerializer(
             document,
@@ -631,6 +681,9 @@ class BusinessVerificationView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
+
+        old_status = business.verification_status
+        old_note = business.verification_note
         business.verification_status = new_status
         business.verification_note = (
             note.strip() if isinstance(note, str) else ""
@@ -650,6 +703,11 @@ class BusinessVerificationView(APIView):
                 "verified_by",
                 "verified_at",
             ]
+        )
+        notify_business_verification(
+            business=business,
+            old_status=old_status,
+            old_note=old_note
         )
 
         serializer = BusinessVerificationSerializer(business)
@@ -1107,6 +1165,20 @@ class BusinessNDAView(APIView):
             nda.admin_note = ""
 
             nda.save()
+            create_notification(
+                recipient=business.user,
+                title="NDA Ready for Signature",
+                message=(
+                    "Your NDA has been issued by the admin. "
+                    "Please download, sign and submit it."
+                ),
+                notification_type="nda_issued",
+                data={
+                    "nda_id": nda.id,
+                    "business_id": business.id,
+                    "status": nda.status
+                }
+            )
 
         return Response(
             {
@@ -1184,6 +1256,20 @@ class BusinessNDASignView(APIView):
             nda.admin_note = ""
 
             nda.save()
+
+            notify_admins( 
+                   title="Signed NDA Submitted",
+                    message=(
+                        f"{business.business_trade_name} has "
+                        f"submitted a signed NDA for verification."
+                    ),
+                    notification_type="nda_signed",
+                    data={
+                        "nda_id": nda.id,
+                        "business_id": business.id,
+                        "status": nda.status
+                    }
+                )
 
         return Response(
             {
@@ -1265,6 +1351,38 @@ class BusinessNDAReviewView(APIView):
                 nda.verified_by = None
 
             nda.save()
+
+            if decision == "verified":
+    
+                notification_title = "NDA Verified"
+
+                notification_message = (
+                    "Your signed NDA has been successfully "
+                    "verified by the admin."
+                )
+
+            else:
+
+                notification_title = "NDA Rejected"
+
+                notification_message = (
+                    "Your signed NDA has been rejected. "
+                    "Please review the admin feedback "
+                    "and submit the corrected document."
+                )
+
+
+            create_notification(
+                recipient=business.user,
+                title=notification_title,
+                message=notification_message,
+                notification_type=f"nda_{decision}",
+                data={
+                    "nda_id": nda.id,
+                    "business_id": business.id,
+                    "status": nda.status
+                }
+            )
 
         return Response({
             "message": f"NDA {decision} successfully.",
@@ -1362,6 +1480,18 @@ class BusinessProfileConfirmationView(APIView):
                     "verified_at",
                     "verified_by",
                 ]
+            )
+            notify_admins(
+                title="Business Profile Submitted",
+                message=(
+                    f"{business.business_trade_name} has submitted "
+                    f"its profile for verification."
+                ),
+                notification_type="business_profile_submitted",
+                data={
+                    "business_id": business.id,
+                    "status": business.verification_status
+                }
             )
 
         return Response(
@@ -1527,6 +1657,41 @@ class AdminFundingInterestReviewView(APIView):
             ]
         )
 
+        messages = {
+            "under_review": (
+                "Funding Interest Under Review",
+                "Your funding interest is being reviewed by the admin."
+            ),
+
+            "approved": (
+                "Funding Interest Approved",
+                "Your interest has been approved. "
+                "You can now submit a funding offer."
+            ),
+
+            "rejected": (
+                "Funding Interest Rejected",
+                "Your funding interest has been rejected. "
+                "Please check the admin feedback."
+            ),
+        }
+
+        title, message = messages[new_status]
+
+        create_notification(
+            recipient=interest.funding_partner,
+            title=title,
+            message=(
+                f"{interest.project.project_name}: {message}"
+            ),
+            notification_type=f"funding_interest_{new_status}",
+            data={
+                "interest_id": interest.id,
+                "project_id": interest.project_id,
+                "status": interest.status
+            }
+        )
+
         serializer = AdminFundingInterestSerializer(interest)
 
         return Response({
@@ -1655,6 +1820,58 @@ class BusinessFundingInterestResponseView(APIView):
                 "business_responded_by",
                 "updated_at",
             ]
+        )
+
+        if response_status == "accepted":
+    
+            title = "Funding Offer Accepted"
+
+            message = (
+                f"Your funding offer for project "
+                f"'{interest.project.project_name}' "
+                f"has been accepted by the business."
+            )
+
+        else:
+
+            title = "Funding Offer Declined"
+
+            message = (
+                f"Your funding offer for project "
+                f"'{interest.project.project_name}' "
+                f"has been declined by the business."
+            )
+
+
+        notification_data = {
+            "offer_id": offer.id,
+            "interest_id": interest.id,
+            "project_id": interest.project_id,
+            "business_id": business.id,
+            "status": response_status
+        }
+
+        # Notify investor
+
+        create_notification(
+            recipient=interest.funding_partner,
+            title=title,
+            message=message,
+            notification_type=f"funding_offer_{response_status}",
+            data=notification_data
+        )
+
+        # Notify admins
+
+        notify_admins(
+            title=title,
+            message=(
+                f"The business has {response_status} "
+                f"the funding offer for project "
+                f"'{interest.project.project_name}'."
+            ),
+            notification_type=f"funding_offer_{response_status}",
+            data=notification_data
         )
 
         serializer = FundingOfferSerializer(offer)
@@ -1799,6 +2016,45 @@ class FundingAgreementView(APIView):
             status="pending_investor_signature",
         )
 
+
+        interest = offer.interest
+
+        notification_data = {
+            "agreement_id": agreement.id,
+            "offer_id": offer.id,
+            "interest_id": interest.id,
+            "project_id": interest.project_id,
+            "status": agreement.status
+        }
+
+        # Notify investor
+
+        create_notification(
+            recipient=interest.funding_partner,
+            title="Funding Agreement Ready",
+            message=(
+                f"The funding agreement for project "
+                f"'{interest.project.project_name}' is ready. "
+                f"Please review and sign the agreement."
+            ),
+            notification_type="funding_agreement_issued",
+            data=notification_data
+        )
+
+        # Notify business
+
+        create_notification(
+            recipient=interest.project.business.user,
+            title="Funding Agreement Issued",
+            message=(
+                f"The funding agreement for your project "
+                f"'{interest.project.project_name}' has been issued. "
+                f"It is awaiting the investor's signature."
+            ),
+            notification_type="funding_agreement_issued",
+            data=notification_data
+        )
+
         serializer = FundingAgreementSerializer(
             agreement
         )
@@ -1940,6 +2196,26 @@ class InvestorAgreementSignView(APIView):
             ]
         )
 
+        interest = agreement.funding_offer.interest
+
+        create_notification(
+            recipient=interest.project.business.user,
+            title="Funding Agreement Ready for Your Signature",
+            message=(
+                f"The investor has signed the funding agreement "
+                f"for your project '{interest.project.project_name}'. "
+                f"Please review and sign the agreement."
+            ),
+            notification_type="funding_agreement_investor_signed",
+            data={
+                "agreement_id": agreement.id,
+                "offer_id": agreement.funding_offer_id,
+                "interest_id": interest.id,
+                "project_id": interest.project_id,
+                "status": agreement.status
+            }
+        )
+
         serializer = FundingAgreementSerializer(
             agreement
         )
@@ -2024,6 +2300,43 @@ class BusinessAgreementSignView(APIView):
                 "status",
                 "updated_at",
             ]
+        )
+
+        interest = agreement.funding_offer.interest
+
+        notification_data = {
+            "agreement_id": agreement.id,
+            "offer_id": agreement.funding_offer_id,
+            "interest_id": interest.id,
+            "project_id": interest.project_id,
+            "status": agreement.status
+        }
+
+        # Notify admins
+
+        notify_admins(
+            title="Funding Agreement Awaiting Verification",
+            message=(
+                f"Both parties have submitted signed funding "
+                f"agreements for project "
+                f"'{interest.project.project_name}'. "
+                f"Final admin verification is required."
+            ),
+            notification_type="funding_agreement_business_signed",
+            data=notification_data
+        )
+
+        # Notify investor
+
+        create_notification(
+            recipient=interest.funding_partner,
+            title="Business Has Signed Funding Agreement",
+            message=(
+                "The business has signed the funding agreement. "
+                "It is now awaiting final admin verification."
+            ),
+            notification_type="funding_agreement_business_signed",
+            data=notification_data
         )
 
         serializer = FundingAgreementSerializer(agreement)
@@ -2147,6 +2460,58 @@ class AdminFundingAgreementReviewView(APIView):
                 "verified_at",
                 "updated_at",
             ]
+        )
+
+        interest = agreement.funding_offer.interest
+
+        if new_status == "verified":
+
+            title = "Funding Agreement Verified"
+
+            message = (
+                f"The funding agreement for project "
+                f"'{interest.project.project_name}' "
+                f"has been successfully verified by the admin."
+            )
+
+        else:
+
+            title = "Funding Agreement Rejected"
+
+            message = (
+                f"The funding agreement for project "
+                f"'{interest.project.project_name}' "
+                f"has been rejected. "
+                f"Please check the admin feedback."
+            )
+
+
+        notification_data = {
+            "agreement_id": agreement.id,
+            "offer_id": agreement.funding_offer_id,
+            "interest_id": interest.id,
+            "project_id": interest.project_id,
+            "status": agreement.status
+        }
+
+        # Notify investor
+
+        create_notification(
+            recipient=interest.funding_partner,
+            title=title,
+            message=message,
+            notification_type=f"funding_agreement_{new_status}",
+            data=notification_data
+        )
+
+        # Notify business
+
+        create_notification(
+            recipient=interest.project.business.user,
+            title=title,
+            message=message,
+            notification_type=f"funding_agreement_{new_status}",
+            data=notification_data
         )
 
         serializer = FundingAgreementSerializer(agreement)

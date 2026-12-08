@@ -16,6 +16,11 @@ from rest_framework.decorators import api_view, permission_classes, parser_class
 from rest_framework.parsers import MultiPartParser, FormParser
 from partners.models import PartnerProfile
 from businesses.models import BusinessProfile, BusinessDocument, ProjectFundingInterest
+from notifications.services import notify_business_verification
+from notifications.services import (
+    create_notification,
+    notify_admins
+)
 
 class ProjectCreateView(APIView):
     permission_classes = [IsAuthenticated]
@@ -83,6 +88,21 @@ class ProjectCreateView(APIView):
             ),
             description=data["description"],
             stage="documents_pending",
+        )
+
+        notify_admins(
+            title="New Project Application",
+            message=(
+                f"{business.business_trade_name} has submitted "
+                f"a new project: {project.project_name}."
+            ),
+            notification_type="project_created",
+            data={
+                "project_id": project.id,
+                "business_id": business.id,
+                "reference_no": project.reference_no,
+                "stage": project.stage
+            }
         )
 
         return Response(
@@ -262,9 +282,7 @@ class ProjectStageUpdateView(APIView):
     @transaction.atomic
     def patch(self, request, pk):
         try:
-            project = Project.objects.select_related(
-                "business", "assigned_partner"
-            ).get(pk=pk)
+            project = Project.objects.select_for_update().get(pk=pk)
         except Project.DoesNotExist:
             return Response(
                 {"detail": "Project not found."},
@@ -313,6 +331,42 @@ class ProjectStageUpdateView(APIView):
                 "updated_at",
             ]
         )
+        create_notification(
+            recipient=project.business.user,
+            title="Project Stage Updated",
+            message=(
+                f"Your project '{project.project_name}' "
+                f"has moved to {project.get_stage_display()}."
+            ),
+            notification_type="project_stage_updated",
+            data={
+                "project_id": project.id,
+                "reference_no": project.reference_no,
+                "old_stage": old_stage,
+                "new_stage": new_stage
+            }
+        )
+
+        if (
+            new_stage in ["approved", "rejected"]
+            and project.assigned_partner_id
+        ):
+
+            create_notification(
+                recipient=project.assigned_partner.user,
+                title="Project Final Review Completed",
+                message=(
+                    f"The final admin review of "
+                    f"'{project.project_name}' is complete. "
+                    f"Result: {project.get_stage_display()}."
+                ),
+                notification_type="project_final_review",
+                data={
+                    "project_id": project.id,
+                    "reference_no": project.reference_no,
+                    "stage": project.stage
+                }
+            )
 
         return Response(
             {
@@ -429,6 +483,8 @@ class ProjectPartnerAssignView(APIView):
                 internal_note=internal_note,
             )
 
+
+        old_partner_id = project.assigned_partner_id
         project.assigned_partner = partner
         project.stage = new_stage
         project.save(
@@ -438,6 +494,45 @@ class ProjectPartnerAssignView(APIView):
                 "updated_at",
             ]
         )
+
+        if (
+            old_partner_id != partner.id
+            or old_stage != new_stage
+        ):
+
+            # Notification for consulting partner
+
+            create_notification(
+                recipient=partner.user,
+                title="New Project Assigned",
+                message=(
+                    f"You have been assigned to review "
+                    f"the project '{project.project_name}'."
+                ),
+                notification_type="project_assigned",
+                data={
+                    "project_id": project.id,
+                    "reference_no": project.reference_no
+                }
+            )
+
+            # Notification for business owner
+
+            create_notification(
+                recipient=project.business.user,
+                title="Consulting Partner Assigned",
+                message=(
+                    f"{partner.organization_name} has been "
+                    f"assigned as the consulting partner "
+                    f"for your project '{project.project_name}'."
+                ),
+                notification_type="consulting_partner_assigned",
+                data={
+                    "project_id": project.id,
+                    "partner_id": partner.id,
+                    "reference_no": project.reference_no
+                }
+            )
 
         return Response(
             {
@@ -548,6 +643,7 @@ def can_view_project_documents(user, project):
 @api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
 @parser_classes([MultiPartParser, FormParser])
+@transaction.atomic
 def project_documents(request, pk):
     project = get_object_or_404(Project, pk=pk)
 
@@ -694,9 +790,56 @@ def project_documents(request, pk):
             uploaded_at=timezone.now(),
         )
 
-    # Remove the previous file from storage after saving the replacement.
+    # Remove the previous file only after the database commits.
     if old_file_name and document.file.name != old_file_name:
-        document.file.storage.delete(old_file_name)
+
+        storage = document.file.storage
+
+        transaction.on_commit(
+            lambda: storage.delete(old_file_name),
+            robust=True
+        )
+
+    notification_data = {
+        "project_id": project.id,
+        "document_id": document.id,
+        "requirement_id": requirement.id,
+        "reference_no": project.reference_no
+    }
+
+    notification_message = (
+        f"A document '{document.document_name}' "
+        f"has been submitted for project "
+        f"'{project.project_name}'."
+    )
+
+    # Notify admins
+
+    notify_admins(
+        title="Project Document Uploaded",
+        message=notification_message,
+        notification_type="project_document_uploaded",
+        data=notification_data
+    )
+
+    # Notify the assigned consulting partner
+
+    if project.assigned_partner_id:
+
+        partner_user = project.assigned_partner.user
+
+        if not (
+            partner_user.is_staff
+            or partner_user.is_superuser
+        ):
+
+            create_notification(
+                recipient=partner_user,
+                title="New Project Document",
+                message=notification_message,
+                notification_type="project_document_uploaded",
+                data=notification_data
+            )
 
     serializer = ProjectDocumentSerializer(
         document,
@@ -713,6 +856,7 @@ def project_documents(request, pk):
 
 @api_view(["PATCH"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def review_project_document(request, document_id):
     user = request.user
 
@@ -737,11 +881,8 @@ def review_project_document(request, document_id):
 
     # 3. Get the document and its related project.
     document = get_object_or_404(
-        ProjectDocument.objects.select_related(
-            "project",
-            "project__assigned_partner",
-        ),
-        pk=document_id,
+        ProjectDocument.objects.select_for_update(),
+        pk=document_id
     )
 
     # 4. Consultants can review only their assigned projects.
@@ -808,7 +949,13 @@ def review_project_document(request, document_id):
         )
 
     # 7. Save the review.
+    old_status = document.status
+    old_note = document.admin_note
+
     document.status = new_status
+    document.admin_note = note.strip()
+    document.reviewed_by = user
+    document.reviewed_at = timezone.now()
     document.admin_note = note.strip()
     document.reviewed_by = user
     document.reviewed_at = timezone.now()
@@ -822,6 +969,46 @@ def review_project_document(request, document_id):
             "updated_at",
         ]
     )
+
+    if (
+        old_status != new_status
+        or old_note != document.admin_note
+    ):
+
+        messages = {
+            "under_review": (
+                "Project Document Under Review",
+                "Your project document is under review."
+            ),
+
+            "approved": (
+                "Project Document Approved",
+                "Your project document has been approved."
+            ),
+
+            "requires_change": (
+                "Project Document Changes Required",
+                "Please check the reviewer feedback "
+                "and upload the corrected document."
+            ),
+        }
+
+        title, message = messages[new_status]
+
+        create_notification(
+            recipient=document.project.business.user,
+            title=title,
+            message=(
+                f"{document.document_name}: {message}"
+            ),
+            notification_type=f"project_document_{new_status}",
+            data={
+                "project_id": document.project_id,
+                "document_id": document.id,
+                "reference_no": document.project.reference_no,
+                "status": new_status
+            }
+        )
 
     # 8. Return the updated document.
     serializer = ProjectDocumentSerializer(
@@ -1402,80 +1589,62 @@ class AdminBusinessVerificationQueueView(APIView):
 
 
 class AdminBusinessVerificationActionView(APIView):
+    
     permission_classes = [IsAdminUser]
 
+    @transaction.atomic
     def patch(self, request, business_id):
-        try:
-            business = BusinessProfile.objects.select_related(
-                "user", "verified_by"
-            ).get(pk=business_id)
-        except BusinessProfile.DoesNotExist:
-            return Response(
-                {"success": False, "message": "Business not found."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
 
-        verification_status = request.data.get("verification_status")
-        note = request.data.get("verification_note", "").strip()
+        from businesses.views import BusinessVerificationView
 
-        allowed_statuses = {
-            "under_review",
-            "verified",
-            "requires_change",
-            "rejected",
-        }
-
-        if verification_status not in allowed_statuses:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Invalid verification status.",
-                    "allowed_statuses": sorted(allowed_statuses),
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if verification_status in {"requires_change", "rejected"} and not note:
-            return Response(
-                {
-                    "success": False,
-                    "message": (
-                        "A verification note is required for "
-                        "requires_change or rejected status."
-                    ),
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        business.verification_status = verification_status
-        business.verification_note = note
-
-        if verification_status == "verified":
-            business.verified_at = timezone.now()
-            business.verified_by = request.user
-        else:
-            business.verified_at = None
-            business.verified_by = None
-
-        business.save(
-            update_fields=[
-                "verification_status",
-                "verification_note",
-                "verified_at",
-                "verified_by",
-            ]
+        # Use the existing complete verification logic.
+        result = BusinessVerificationView().patch(
+            request,
+            business_id
         )
 
+        # Preserve validation errors.
+        if result.status_code >= 400:
+
+            return Response(
+                {
+                    **result.data,
+                    "success": False,
+                    "message": result.data.get(
+                        "detail",
+                        "Business verification failed."
+                    )
+                },
+                status=result.status_code
+            )
+
+        business = BusinessProfile.objects.select_related(
+            "user",
+            "verified_by"
+        ).get(
+            pk=business_id
+        )
+
+        # Preserve the existing frontend response structure.
         return Response(
             {
                 "success": True,
-                "message": "Business verification status updated successfully.",
+                "message": (
+                    "Business verification status "
+                    "updated successfully."
+                ),
                 "business": {
                     "id": business.id,
-                    "business_name": business.business_trade_name,
+                    "business_name": (
+                        business.business_trade_name
+                    ),
                     "email": business.user.email,
-                    "verification_status": business.verification_status,
-                    "verification_note": business.verification_note,
+                    "verification_status": (
+                        business.verification_status
+                    ),
+                    "verification_note": (
+                        business.verification_note
+                    ),
                     "verified_at": business.verified_at,
                     "verified_by": (
                         business.verified_by.email
@@ -1484,7 +1653,7 @@ class AdminBusinessVerificationActionView(APIView):
                     ),
                 },
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_200_OK
         )
 
 

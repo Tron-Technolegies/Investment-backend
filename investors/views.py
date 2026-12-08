@@ -24,6 +24,10 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
 from businesses.models import FundingOffer
 from businesses.serializers import FundingOfferSerializer
+from notifications.services import (
+    create_notification,
+    notify_admins
+)
 
 
 logger = logging.getLogger(__name__)
@@ -251,6 +255,9 @@ class ExploreBusinessDetailView(RetrieveAPIView):
 class ExpressInterestView(APIView):
     permission_classes = [IsAuthenticated]
 
+
+
+    @transaction.atomic
     def post(self, request, project_id):
         # Only investors can express interest
         if request.user.user_type != "investor":
@@ -272,7 +279,7 @@ class ExpressInterestView(APIView):
         )
 
         # Check whether this investor already has an interest record
-        interest = ProjectFundingInterest.objects.filter(
+        interest = ProjectFundingInterest.objects.select_for_update().filter(
             project=project,
             funding_partner=request.user,
         ).first()
@@ -306,6 +313,23 @@ class ExpressInterestView(APIView):
                 funding_partner=request.user,
                 status="interested",
             )
+
+        notify_admins(
+            title="New Investor Interest",
+            message=(
+                f"An investor has expressed interest "
+                f"in project '{project.project_name}'. "
+                f"Admin review is required."
+            ),
+            notification_type="investor_interest_submitted",
+            data={
+                "interest_id": interest.id,
+                "project_id": project.id,
+                "investor_id": request.user.id,
+                "reference_no": project.reference_no,
+                "status": interest.status
+            }
+        )
 
         return Response(
             {
@@ -362,6 +386,21 @@ class WithdrawInterestView(APIView):
 
         interest.status = "withdrawn"
         interest.save(update_fields=["status", "updated_at"])
+
+        notify_admins(
+            title="Investor Interest Withdrawn",
+            message=(
+                f"An investor has withdrawn their interest "
+                f"in project '{interest.project.project_name}'."
+            ),
+            notification_type="investor_interest_withdrawn",
+            data={
+                "interest_id": interest.id,
+                "project_id": interest.project_id,
+                "investor_id": request.user.id,
+                "status": interest.status
+            }
+        )
 
         return Response(
             {
@@ -595,6 +634,39 @@ class InvestorFundingOfferView(APIView):
                 "status",
                 "updated_at",
             ]
+        )
+
+        notification_data = {
+            "offer_id": offer.id,
+            "interest_id": interest.id,
+            "project_id": project.id,
+            "status": interest.status
+        }
+
+        # Notify business owner
+
+        create_notification(
+            recipient=business.user,
+            title="New Funding Offer Received",
+            message=(
+                f"You have received a funding offer "
+                f"for your project '{project.project_name}'. "
+                f"Please review the offer details."
+            ),
+            notification_type="funding_offer_received",
+            data=notification_data
+        )
+
+        # Notify admins
+
+        notify_admins(
+            title="Funding Offer Submitted",
+            message=(
+                f"An investor has submitted a funding offer "
+                f"for project '{project.project_name}'."
+            ),
+            notification_type="funding_offer_submitted",
+            data=notification_data
         )
 
         return Response(
