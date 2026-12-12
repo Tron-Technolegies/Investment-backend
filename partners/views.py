@@ -685,9 +685,22 @@ class ConsultingPartnerKYCDocumentView(APIView):
     permission_classes = [IsAuthenticated]
 
     ALLOWED_EXTENSIONS = {
-        "pdf", "jpg", "jpeg", "png", "doc", "docx"
+        # PDF
+        "pdf",
+        # Images
+        "jpg", "jpeg", "png", "webp",
+        "heic", "heif", "bmp", "tiff", "tif",
+        # Word documents
+        "doc", "docx", "odt",
+        # Excel documents
+        "xls", "xlsx", "csv", "ods",
+        # PowerPoint documents
+        "ppt", "pptx", "odp",
+        # Text documents
+        "txt", "rtf",
     }
-    MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
+
+    MAX_FILE_SIZE = 5 * 1024 * 1024
 
     def get_partner(self, request):
         if request.user.user_type != "consulting_partner":
@@ -794,6 +807,7 @@ class ConsultingPartnerKYCDocumentView(APIView):
         # Accept alternative frontend keys and display labels.
         # Convert them to existing database values.
         document_type_aliases = {
+            "govt_id": "government_id",
             "government_id": "government_id",
             "government id": "government_id",
             "pan": "government_id",
@@ -857,7 +871,12 @@ class ConsultingPartnerKYCDocumentView(APIView):
 
         if "." not in uploaded_file.name or extension not in self.ALLOWED_EXTENSIONS:
             return Response(
-                {"file": "Allowed formats: PDF, JPG, PNG, DOC and DOCX."},
+                {
+                    "file": (
+                        "Unsupported file format. Allowed formats: "
+                        + ", ".join(sorted(self.ALLOWED_EXTENSIONS))
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
