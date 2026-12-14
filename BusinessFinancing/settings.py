@@ -78,7 +78,8 @@ INSTALLED_APPS = [
     'partners',
     'projects',
     'business_screenings',
-    'notifications'
+    'notifications',
+    'meetings'
         
 ]
 
