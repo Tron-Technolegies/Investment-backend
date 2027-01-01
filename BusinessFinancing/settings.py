@@ -33,9 +33,14 @@ SECRET_KEY = os.getenv('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 
-ALLOWED_HOSTS = os.getenv(
-    "ALLOWED_HOSTS", "localhost,127.0.0.1"
-).split(",")
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.getenv(
+        "ALLOWED_HOSTS",
+        "localhost,127.0.0.1"
+    ).split(",")
+    if host.strip()
+]
 
 AUTH_USER_MODEL = 'accounts.CustomUser'
 
@@ -120,13 +125,21 @@ MIDDLEWARE = [
 ]
 
 
+
+# CORS CONFIGURATION
+
+
+CORS_ALLOW_ALL_ORIGINS = False
+
+CORS_ALLOW_CREDENTIALS = True
+
 CORS_ALLOW_HEADERS = [
     *default_headers,
     "x-screening-token",
 ]
 
-
 CORS_ALLOWED_ORIGINS = [
+    # Local development
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:5174",
@@ -137,13 +150,23 @@ CORS_ALLOWED_ORIGINS = [
     "http://127.0.0.1:5176",
     "http://localhost:5177",
     "http://127.0.0.1:5177",
-    "https://funding-partner.netlify.app",
-    "https://investment-admin-dashboard.netlify.app",
-    "https://investment-consultant-dashboard.netlify.app",
-    "https://investment-business-dashboard.netlify.app",
 
-     
+    # Production dashboards
+    "https://investment-business-dashboard.netlify.app",
+    "https://investment-consultant-dashboard.netlify.app",
+    "https://tegcapitals-investment-fundingpartner.netlify.app",
+    "https://investment-admin-dashboard.netlify.app",
+    "https://investment-userpanel.netlify.app",
 ]
+
+CSRF_TRUSTED_ORIGINS = [
+    "https://investment-business-dashboard.netlify.app",
+    "https://investment-consultant-dashboard.netlify.app",
+    "https://tegcapitals-investment-fundingpartner.netlify.app",
+    "https://investment-admin-dashboard.netlify.app",
+    "https://investment-userpanel.netlify.app",
+]
+
 
 ROOT_URLCONF = 'BusinessFinancing.urls'
 
@@ -185,7 +208,9 @@ import dj_database_url
 DATABASES = {
     "default": dj_database_url.config(
         default=os.getenv("DATABASE_URL"),
-        conn_max_age=600,
+        conn_max_age=60,
+        conn_health_checks=True,
+        ssl_require=True,
     )
 }
 
