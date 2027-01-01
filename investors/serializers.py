@@ -1,5 +1,7 @@
 from rest_framework import serializers
-
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from accounts.models import CustomUser
 from .models import InvestorProfile
 from businesses.models import ProjectFundingInterest
 
@@ -19,9 +21,16 @@ class InvestorListSerializer(serializers.ModelSerializer):
             "joined",
         ]
 
+
 class InvestorCreateSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=255)
-    organization = serializers.CharField(max_length=255,required=False,allow_blank=True)
+
+    organization = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=True
+    )
+
     investor_type = serializers.ChoiceField(
         choices=[
             ("individual", "Individual"),
@@ -31,8 +40,20 @@ class InvestorCreateSerializer(serializers.Serializer):
             ("hni", "HNI"),
         ]
     )
+
     email = serializers.EmailField()
     mobile_number = serializers.CharField(max_length=20)
+
+    password = serializers.CharField(
+        write_only=True,
+        trim_whitespace=False
+    )
+
+    confirm_password = serializers.CharField(
+        write_only=True,
+        trim_whitespace=False
+    )
+
     status = serializers.ChoiceField(
         choices=[
             ("active", "Active"),
@@ -42,6 +63,27 @@ class InvestorCreateSerializer(serializers.Serializer):
         ],
         default="active"
     )
+
+    def validate(self, data):
+        if data["password"] != data["confirm_password"]:
+            raise serializers.ValidationError({
+                "confirm_password": "Passwords do not match."
+            })
+
+        try:
+            validate_password(
+                data["password"],
+                CustomUser(
+                    username=data["email"],
+                    email=data["email"]
+                ),
+            )
+        except ValidationError as error:
+            raise serializers.ValidationError({
+                "password": error.messages
+            })
+
+        return data
 
 
 class InvestorDetailSerializer(serializers.ModelSerializer):

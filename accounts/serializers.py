@@ -9,7 +9,8 @@ from .models import CustomUser,FinanceType
 from investors.models import InvestorProfile
 from businesses.models import BusinessProfile
 from rest_framework_simplejwt.tokens import RefreshToken
-
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.exceptions import AuthenticationFailed
 
 class InvestorRegistrationSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=255)
@@ -69,88 +70,88 @@ class InvestorRegistrationSerializer(serializers.Serializer):
 
 
 
-class BusinessRegistrationSerializer(serializers.Serializer):
-    business_trade_name = serializers.CharField(max_length=255)
+# class BusinessRegistrationSerializer(serializers.Serializer):
+#     business_trade_name = serializers.CharField(max_length=255)
 
-    business_type = serializers.ChoiceField(
-        choices=BusinessProfile.BUSINESS_TYPE_CHOICES
-    )
+#     business_type = serializers.ChoiceField(
+#         choices=BusinessProfile.BUSINESS_TYPE_CHOICES
+#     )
 
-    sector = serializers.ChoiceField(
-        choices=BusinessProfile.SECTOR_CHOICES,
-        required=False,
-        allow_blank=True
-    )
+#     sector = serializers.ChoiceField(
+#         choices=BusinessProfile.SECTOR_CHOICES,
+#         required=False,
+#         allow_blank=True
+#     )
 
-    cin_reg_no = serializers.CharField(
-        max_length=100,
-        required=False,
-        allow_blank=True
-    )
+#     cin_reg_no = serializers.CharField(
+#         max_length=100,
+#         required=False,
+#         allow_blank=True
+#     )
 
-    city_hq = serializers.CharField(
-        max_length=100,
-        required=False,
-        allow_blank=True
-    )
+#     city_hq = serializers.CharField(
+#         max_length=100,
+#         required=False,
+#         allow_blank=True
+#     )
 
-    email = serializers.EmailField()
+#     email = serializers.EmailField()
 
-    mobile_number = serializers.CharField(max_length=20)
+#     mobile_number = serializers.CharField(max_length=20)
 
-    password = serializers.CharField(
-        write_only=True,
-        min_length=8
-    )
+#     password = serializers.CharField(
+#         write_only=True,
+#         min_length=8
+#     )
 
-    confirm_password = serializers.CharField(write_only=True)
+#     confirm_password = serializers.CharField(write_only=True)
 
-    def validate(self, data):
-        if data["password"] != data["confirm_password"]:
-            raise serializers.ValidationError({
-                "confirm_password": "Passwords do not match."
-            })
+#     def validate(self, data):
+#         if data["password"] != data["confirm_password"]:
+#             raise serializers.ValidationError({
+#                 "confirm_password": "Passwords do not match."
+#             })
 
-        email = data["email"].strip().lower()
+#         email = data["email"].strip().lower()
 
-        if CustomUser.objects.filter(email__iexact=email).exists():
-            raise serializers.ValidationError({
-                "email": "An account with this email already exists."
-            })
+#         if CustomUser.objects.filter(email__iexact=email).exists():
+#             raise serializers.ValidationError({
+#                 "email": "An account with this email already exists."
+#             })
 
-        if CustomUser.objects.filter(username__iexact=email).exists():
-            raise serializers.ValidationError({
-                "email": "This email is already used as a username."
-            })
+#         if CustomUser.objects.filter(username__iexact=email).exists():
+#             raise serializers.ValidationError({
+#                 "email": "This email is already used as a username."
+#             })
 
-        data["email"] = email
-        return data
+#         data["email"] = email
+#         return data
 
-    def create(self, validated_data):
-        validated_data.pop("confirm_password")
-        password = validated_data.pop("password")
+#     def create(self, validated_data):
+#         validated_data.pop("confirm_password")
+#         password = validated_data.pop("password")
 
-        email = validated_data.pop("email")
+#         email = validated_data.pop("email")
 
-        user = CustomUser.objects.create_user(
-            username=email,
-            email=email,
-            password=password,
-            user_type="business"
-        )
+#         user = CustomUser.objects.create_user(
+#             username=email,
+#             email=email,
+#             password=password,
+#             user_type="business"
+#         )
 
-        BusinessProfile.objects.create(
-            user=user,
-            full_name="",
-            business_trade_name=validated_data["business_trade_name"],
-            business_type=validated_data["business_type"],
-            sector=validated_data.get("sector") or None,
-            cin_reg_no=validated_data.get("cin_reg_no") or None,
-            city_hq=validated_data.get("city_hq") or None,
-            mobile_number=validated_data["mobile_number"]
-        )
+#         BusinessProfile.objects.create(
+#             user=user,
+#             full_name="",
+#             business_trade_name=validated_data["business_trade_name"],
+#             business_type=validated_data["business_type"],
+#             sector=validated_data.get("sector") or None,
+#             cin_reg_no=validated_data.get("cin_reg_no") or None,
+#             city_hq=validated_data.get("city_hq") or None,
+#             mobile_number=validated_data["mobile_number"]
+#         )
 
-        return user
+#         return user
 
 
 
@@ -400,3 +401,19 @@ class LogoutSerializer(serializers.Serializer):
             })
 
         return validated_data
+
+
+
+class ActiveAccountTokenRefreshSerializer(TokenRefreshSerializer):
+    """Refuse new tokens to deactivated users and funding partners."""
+
+    def validate(self, attrs):
+        token = self.token_class(attrs["refresh"])
+
+        if InvestorProfile.objects.filter(
+            user_id=token["user_id"],
+            status="inactive"
+        ).exists():
+            raise AuthenticationFailed("This account is inactive.")
+
+        return super().validate(attrs)

@@ -28,13 +28,16 @@ from notifications.services import (
     create_notification,
     notify_admins
 )
-
+from accounts.models import CustomUser
+from .models import InvestorProfile
+from .serializers import InvestorCreateSerializer
 
 logger = logging.getLogger(__name__)
 class InvestorListView(ListAPIView):
     queryset = InvestorProfile.objects.select_related("user").all().order_by("-user__created_at")
     serializer_class = InvestorListSerializer
     permission_classes = [IsAdminUser]
+
 
 
 class InvestorCreateView(APIView):
@@ -52,27 +55,23 @@ class InvestorCreateView(APIView):
 
         data = serializer.validated_data
 
-        # Check whether email already exists
         if CustomUser.objects.filter(
             email__iexact=data["email"]
         ).exists():
             return Response(
-                {"email": "An account with this email already exists."},
+                {
+                    "email": "An account with this email already exists."
+                },
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Create investor account
         user = CustomUser.objects.create_user(
             username=data["email"],
             email=data["email"],
+            password=data["password"],
             user_type="investor",
         )
 
-        # Investor must set a password before logging in
-        user.set_unusable_password()
-        user.save(update_fields=["password"])
-
-        # Create investor profile
         investor = InvestorProfile.objects.create(
             user=user,
             full_name=data["full_name"],
@@ -82,63 +81,9 @@ class InvestorCreateView(APIView):
             status=data["status"],
         )
 
-        # Generate password setup token
-        token = default_token_generator.make_token(user)
-        uid = urlsafe_base64_encode(force_bytes(user.pk))
-
-        # Use the deployed frontend URL from Render environment variables.
-        frontend_url = os.getenv(
-            "FRONTEND_URL",
-            "http://localhost:5174"
-        ).rstrip("/")
-
-        # Ensure this path matches your frontend router.
-        setup_url = (
-            f"{frontend_url}/set-password"
-            f"?uid={uid}&token={token}"
-        )
-
-        # Email failure must not turn successful investor creation
-        # into an HTTP 500 response.
-        email_sent = False
-
-        try:
-            send_mail(
-                subject="Complete Your Investor Account Setup",
-                message=(
-                    f"Hello {investor.full_name},\n\n"
-                    "Your investor account has been created.\n\n"
-                    "Please use the following link to set your password:\n\n"
-                    f"{setup_url}\n\n"
-                    "Regards,\n"
-                    "Business Financing Team"
-                ),
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[user.email],
-                fail_silently=False,
-            )
-            email_sent = True
-
-        except Exception:
-            logger.exception(
-                "Failed to send investor setup email for investor ID %s",
-                investor.id,
-            )
-
-        message = "Investor created successfully."
-
-        if email_sent:
-            message += " Password setup email has been sent."
-        else:
-            message += (
-                " The setup email could not be sent. "
-                "Please retry email delivery."
-            )
-
         return Response(
             {
-                "message": message,
-                "email_sent": email_sent,
+                "message": "Investor created successfully.",
                 "investor": {
                     "id": investor.id,
                     "full_name": investor.full_name,

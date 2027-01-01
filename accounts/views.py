@@ -6,8 +6,16 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.authentication import JWTAuthentication
-from .serializers import InvestorRegistrationSerializer,BusinessRegistrationSerializer,LoginSerializer,ForgotPasswordSerializer,ResetPasswordSerializer,SetPasswordSerializer,LogoutSerializer
-
+from .serializers import (
+    InvestorRegistrationSerializer,
+    LoginSerializer,
+    ForgotPasswordSerializer,
+    ResetPasswordSerializer,
+    SetPasswordSerializer,
+    LogoutSerializer,
+    ActiveAccountTokenRefreshSerializer,
+)
+from rest_framework_simplejwt.views import TokenRefreshView
 
 class InvestorRegistrationView(APIView):
     permission_classes = [AllowAny]
@@ -36,33 +44,6 @@ class InvestorRegistrationView(APIView):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-class BusinessRegistrationView(APIView):
-    permission_classes = [AllowAny]
-    authentication_classes = []
-
-
-    @transaction.atomic
-    def post(self, request):
-        serializer = BusinessRegistrationSerializer(data=request.data)
-
-        if serializer.is_valid():
-            user = serializer.save()
-
-            return Response({
-                "message": "Business registered successfully.",
-                "user":{
-                    "id":user.id,
-                    "username":user.username,
-                    "email":user.email,
-                    "user_type":user.user_type
-                },
-            },
-              status=status.HTTP_201_CREATED
-            )
-        return Response(
-            serializer.errors,
-            status=status.HTTP_400_BAD_REQUEST
-        )
 class LoginView(APIView):
         
     permission_classes = [AllowAny]
@@ -187,3 +168,7 @@ class LogoutView(APIView):
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
         )
+
+
+class RefreshTokenView(TokenRefreshView):
+    serializer_class = ActiveAccountTokenRefreshSerializer
